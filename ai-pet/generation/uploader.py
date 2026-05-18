@@ -15,6 +15,8 @@ class FrameUploader:
         self._thread: threading.Thread | None = None
 
     def start(self) -> str:
+        if self._server is not None:
+            raise RuntimeError("FrameUploader is already running")
         handler = functools.partial(
             http.server.SimpleHTTPRequestHandler,
             directory=str(self._dir),
@@ -28,3 +30,4 @@ class FrameUploader:
         if self._server:
             self._server.shutdown()
             self._server = None
+            self._thread = None

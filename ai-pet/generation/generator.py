@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from config import PETS_DIR
+from config import PETS_DIR, TFT_WIDTH, TFT_HEIGHT, ANIMATION_FPS
 from generation.video_analyser import analyse_video
 from generation.profile_manager import load_profile, merge_analysis, save_profile
 from generation.fal_client import generate_clip
@@ -40,7 +40,6 @@ def run_generation(pet_name: str) -> None:
         raise FileNotFoundError(f"Reference photo not found: {photo_path}")
 
     profile = load_profile(PETS_DIR, pet_name)
-    from config import TFT_WIDTH, TFT_HEIGHT, ANIMATION_FPS
 
     for state in PROMPTS:
         prompt = build_prompt(state, profile)
