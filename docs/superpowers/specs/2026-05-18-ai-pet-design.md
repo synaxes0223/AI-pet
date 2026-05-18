@@ -3,9 +3,11 @@ _Date: 2026-05-18_
 
 ## Overview
 
-A two-part system that brings a digital twin of a real pet to life on an ESP32 with a small TFT display. The **desktop Python app** is the brain: it listens for voice, understands commands via DeepSeek, and generates speech. The **ESP32** is the body: it displays pre-made pet animations, records audio from a microphone, and plays back TTS audio through a speaker. The two communicate over WiFi via WebSocket.
+A system that brings a digital twin of a real pet to life on an ESP32 with a small TFT display. It has two modes:
 
-This app is a **loader** — it plays pre-made animation assets. Model/asset creation from real pet photos is a separate, out-of-scope process.
+**Setup mode** — user provides pet photos/videos. The app analyses the videos with Gemini to build a personality profile, then generates animation clips via fal.ai (Kling), extracts JPEG frames, and uploads them to the ESP32.
+
+**Runtime mode** — the desktop Python app listens for voice, understands commands via DeepSeek (using the pet's personality profile as context), and generates speech via Edge TTS. The ESP32 displays the matching animation and plays the audio. They communicate over WiFi via WebSocket.
 
 ---
 
@@ -45,25 +47,42 @@ The desktop is the WebSocket **server**. The ESP32 is the **client** — it conn
 
 ### Modules
 
+**Runtime (root)**
+
 | File | Responsibility |
 |---|---|
 | `main.py` | Entry point; starts WebSocket server |
 | `server.py` | WebSocket server; routes incoming messages, orchestrates pipeline |
 | `stt.py` | Whisper (local): assembles audio chunks → text |
-| `llm.py` | DeepSeek API (OpenAI-compatible): text → response text + emotion tag |
-| `tts.py` | Edge TTS: response text → audio bytes (WAV/MP3) |
+| `llm.py` | DeepSeek API (OpenAI-compatible): text → response text + emotion tag; injects pet personality from profile |
+| `tts.py` | Edge TTS: response text → audio bytes (WAV) |
 | `pet_state.py` | Tracks current animation state; prevents conflicting state transitions |
-| `config.py` | Loads `.env` (API key, server port, Whisper model size) |
+| `config.py` | Loads `.env` (API keys, server port, Whisper model size, active pet name) |
+
+**Setup / Generation (`generation/`)**
+
+| File | Responsibility |
+|---|---|
+| `generator.py` | Orchestrates full setup pipeline: analyse → generate clips → extract frames |
+| `video_analyser.py` | Sends video to Gemini 2.0 Flash; extracts behaviour/personality JSON |
+| `profile_manager.py` | Loads, merges, and saves `profile.json` per pet; accumulates across sessions |
+| `fal_client.py` | fal.ai API: sends pet photo + enriched prompt → gets MP4 clip URL |
+| `frame_extractor.py` | OpenCV: downloads MP4, extracts frames at 12 fps, resizes to TFT resolution, saves as JPEG |
+| `prompt_templates.py` | Editable base motion prompts per animation state; merged with pet profile traits at generation time |
+| `uploader.py` | Serves generated frames over HTTP so ESP32 can download them on first boot |
 
 ### Dependencies
 
 ```
-websockets        — async WebSocket server
-openai-whisper    — local speech-to-text (runs on desktop CPU/GPU)
-openai            — DeepSeek API client (OpenAI-compatible base URL)
-edge-tts          — Microsoft neural TTS, free, no API key
-python-dotenv     — .env loading
-numpy             — audio buffer assembly
+websockets          — async WebSocket server
+openai-whisper      — local speech-to-text (runs on desktop CPU/GPU)
+openai              — DeepSeek API client (OpenAI-compatible base URL)
+edge-tts            — Microsoft neural TTS, free, no API key
+python-dotenv       — .env config loading
+numpy               — audio buffer assembly
+fal-client          — fal.ai API (Kling image-to-video generation)
+google-generativeai — Gemini 2.0 Flash (video behaviour analysis)
+opencv-python       — frame extraction from generated MP4 clips
 ```
 
 ### Configuration (`.env`)
@@ -71,8 +90,11 @@ numpy             — audio buffer assembly
 ```
 DEEPSEEK_API_KEY=...
 DEEPSEEK_BASE_URL=https://api.deepseek.com
+FAL_KEY=...
+GEMINI_API_KEY=...
 WS_PORT=8765
 WHISPER_MODEL=base
+ACTIVE_PET=buddy
 ```
 
 ### LLM Prompt Contract
@@ -87,6 +109,104 @@ DeepSeek is prompted to return a JSON response with two fields:
 ```
 
 Valid emotion values (mood only): `neutral`, `happy`, `sad`, `surprised`. The desktop maps `neutral` → `idle` animation. States `listening`, `thinking`, and `talking` are system-driven and never returned by DeepSeek. The `reply` field is passed to Edge TTS.
+
+---
+
+## Pet Profile System
+
+Each pet has a dedicated folder under `pets/<pet_name>/`. The profile is cumulative — every new video analysed merges into `profile.json` without overwriting previous data.
+
+### Folder Structure
+
+```
+pets/
+  buddy/
+    profile.json          ← merged personality profile (grows over time)
+    photo.jpg             ← reference photo used for clip generation
+    videos/               ← original videos submitted for analysis
+      video_001.mp4
+      video_002.mp4
+    analysis/             ← raw Gemini output per video
+      analysis_001.json
+      analysis_002.json
+    animations/           ← generated JPEG frames, ESP32-ready
+      idle/               frame_001.jpg … frame_N.jpg
+      listening/
+      thinking/
+      talking/
+      happy/
+      surprised/
+      sleeping/
+      sad/
+```
+
+### profile.json Schema
+
+```json
+{
+  "pet_name": "Buddy",
+  "pet_type": "dog",
+  "breed": "Golden Retriever",
+  "traits": ["playful", "energetic", "curious"],
+  "mannerisms": [
+    "tilts head when confused",
+    "wags tail in wide circles when excited",
+    "sits and stares when wanting attention"
+  ],
+  "triggers": ["gets excited at the word 'walk'"],
+  "summary": "High-energy golden retriever, loves attention, very expressive...",
+  "videos_analysed": 2,
+  "last_updated": "2026-05-18"
+}
+```
+
+New video analyses are merged into the existing profile by `profile_manager.py` — traits and mannerisms are deduplicated; the summary is regenerated from the combined data.
+
+### How the Profile Gets Used
+
+- **Clip generation**: `traits` and `mannerisms` are appended to each fal.ai prompt so the generated animation reflects the real pet's movement style.
+- **AI personality**: The `summary` and `traits` are injected into the DeepSeek system prompt so the AI pet responds in character:
+  > *"You are Buddy, a playful Golden Retriever. You are energetic and curious. You tilt your head when confused and get very excited about walks..."*
+
+---
+
+## Asset Generation Pipeline
+
+Run once per pet during setup, or re-run after adding new videos. Produces the JPEG frame sets that get uploaded to ESP32.
+
+### Steps
+
+1. **Analyse video(s)** — `video_analyser.py` sends each new video in `pets/<pet>/videos/` to Gemini 2.0 Flash with a structured prompt asking for traits, mannerisms, and a personality summary. Raw JSON saved to `analysis/`.
+
+2. **Merge profile** — `profile_manager.py` merges the new analysis into `profile.json`, deduplicating traits and regenerating the summary.
+
+3. **Generate clips** — `fal_client.py` calls fal.ai (Kling image-to-video model) for each of the 8 animation states. Each call sends:
+   - `image`: `pets/<pet>/photo.jpg`
+   - `prompt`: `STYLE_PREFIX + PROMPTS[state] + " " + joined(profile.traits + profile.mannerisms)`
+   - Returns: MP4 clip URL (~2–3 seconds)
+
+4. **Extract frames** — `frame_extractor.py` downloads each MP4, extracts frames at 12 fps using OpenCV, resizes to TFT resolution (240×240), saves as JPEG to `pets/<pet>/animations/<state>/`.
+
+5. **Upload to ESP32** — `uploader.py` serves the `animations/` folder over HTTP. ESP32 downloads all frames on first boot (or when it receives a `reload_assets` command).
+
+### Prompt Template Example (`prompt_templates.py`)
+
+```python
+STYLE_PREFIX = "cute animated pet, consistent character, loopable, soft lighting, "
+
+PROMPTS = {
+    "idle":      "resting calmly, slow breathing, gentle eye blink, subtle movement",
+    "listening": "ears perked up, alert and attentive, head slightly tilted",
+    "thinking":  "head tilted to side, thoughtful expression, eyes shifting",
+    "talking":   "mouth moving as if speaking, engaged expression",
+    "happy":     "tail wagging excitedly, bouncing, joyful expression, tongue out",
+    "surprised": "eyes wide open, ears back, startled expression",
+    "sleeping":  "eyes closed, slow breathing, fully relaxed, peaceful",
+    "sad":       "drooping ears, downward gaze, slow movement, dejected",
+}
+```
+
+The profile's `traits` and `mannerisms` are appended at generation time. Users can edit `PROMPTS` to tune the output.
 
 ---
 
@@ -191,7 +311,7 @@ Plus a raw **binary frame** containing WAV audio data sent after `set_state: tal
 
 ## Out of Scope
 
-- Training or generating pet animation assets (separate pipeline)
 - Multiple simultaneous ESP32 devices
 - Mobile app or remote access
 - Custom wake word (voice is always active when connected)
+- Real-time on-device generation (all generation runs on desktop during setup)
