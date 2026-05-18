@@ -18,6 +18,7 @@ def extract_frames(
     with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
         tmp_path = Path(tmp.name)
 
+    cap = None
     try:
         urllib.request.urlretrieve(video_url, str(tmp_path))
         cap = cv2.VideoCapture(str(tmp_path))
@@ -36,8 +37,9 @@ def extract_frames(
                 cv2.imwrite(str(out_path), resized, [cv2.IMWRITE_JPEG_QUALITY, 85])
                 count += 1
             idx += 1
-        cap.release()
     finally:
+        if cap is not None:
+            cap.release()
         tmp_path.unlink(missing_ok=True)
 
     return count
