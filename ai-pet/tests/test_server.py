@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, AsyncMock
 from pet_state import PetState
 from server import _process_audio
 
@@ -26,7 +26,7 @@ async def test_process_audio_returns_happy_state():
     buf.append(b"\x00" * 100)
     with patch("server.transcribe_buffer", return_value="hello"), \
          patch("server.get_response", return_value={"emotion": "happy", "reply": "woof"}), \
-         patch("server.synthesize", return_value=b"audio_data"):
+         patch("server.synthesize_async", new=AsyncMock(return_value=b"audio_data")):
         state, audio = await _process_audio(buf, _PROFILE)
     assert state == PetState.HAPPY
     assert audio == b"audio_data"
@@ -39,7 +39,7 @@ async def test_process_audio_maps_neutral_to_idle():
     buf.append(b"\x00" * 100)
     with patch("server.transcribe_buffer", return_value="hi"), \
          patch("server.get_response", return_value={"emotion": "neutral", "reply": "hello"}), \
-         patch("server.synthesize", return_value=b"audio"):
+         patch("server.synthesize_async", new=AsyncMock(return_value=b"audio")):
         state, audio = await _process_audio(buf, _PROFILE)
     assert state == PetState.IDLE
 
@@ -51,6 +51,6 @@ async def test_process_audio_maps_sad_to_sad():
     buf.append(b"\x00" * 100)
     with patch("server.transcribe_buffer", return_value="bad news"), \
          patch("server.get_response", return_value={"emotion": "sad", "reply": "whimper"}), \
-         patch("server.synthesize", return_value=b"audio"):
+         patch("server.synthesize_async", new=AsyncMock(return_value=b"audio")):
         state, audio = await _process_audio(buf, _PROFILE)
     assert state == PetState.SAD

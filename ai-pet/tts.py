@@ -17,3 +17,8 @@ async def _synthesize(text: str, voice: str) -> bytes:
 def synthesize(text: str, voice: str = DEFAULT_VOICE) -> bytes:
     """Converts text to audio bytes using Edge TTS. Returns raw audio data."""
     return asyncio.run(_synthesize(text, voice))
+
+
+async def synthesize_async(text: str, voice: str = DEFAULT_VOICE) -> bytes:
+    """Async version for use inside an already-running event loop."""
+    return await _synthesize(text, voice)

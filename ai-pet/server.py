@@ -8,7 +8,7 @@ from websockets.server import WebSocketServerProtocol
 from config import WS_PORT, PETS_DIR, ACTIVE_PET, SLEEP_TIMEOUT
 from stt import AudioBuffer
 from llm import get_response
-from tts import synthesize
+from tts import synthesize, synthesize_async
 from pet_state import PetStateMachine, PetState
 from generation.profile_manager import load_profile
 
@@ -34,7 +34,7 @@ async def _process_audio(
     result = get_response(text, profile)
     emotion = result.get("emotion", "neutral")
     reply = result.get("reply", "")
-    audio_bytes = synthesize(reply)
+    audio_bytes = await synthesize_async(reply)
     return _EMOTION_TO_STATE.get(emotion, PetState.IDLE), audio_bytes
 
 
