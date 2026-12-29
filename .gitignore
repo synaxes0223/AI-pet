@@ -1,0 +1,16 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Personal pet data: photos, videos, profiles and generated clips
+ai-pet/pets/*
+!ai-pet/pets/.gitkeep
+
+# Local tooling and backups
+.superpowers/
+*.bak-*
